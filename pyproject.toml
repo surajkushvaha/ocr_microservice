@@ -5,7 +5,7 @@ description = "OCR Microservice with PaddleOCR for document processing, text ext
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
-    "paddleocr>=3.2.0",
+    "paddleocr[all]>=3.2.0",
     "paddlepaddle==3.0.0",
     "fastapi>=0.104.0",
     "uvicorn[standard]>=0.24.0",
@@ -20,6 +20,7 @@ dependencies = [
     "redis>=5.0.0",
     "python-jose[cryptography]>=3.3.0",
     "loguru>=0.7.0",
+    "pypdfium2>=4.30.0",
 ]
 
 [project.optional-dependencies]

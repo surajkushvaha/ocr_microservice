@@ -70,17 +70,18 @@ class OCRService:
             # Initialize table structure recognition if available
             self.table_ocr = None
             try:
-                from paddleocr import PPStructure
+                from paddleocr import PPStructureV3
                 # Use minimal parameters
                 structure_params = {}
                 if table_model_dir:
                     structure_params['layout_model_dir'] = table_model_dir
                     
-                self.table_ocr = PPStructure(**structure_params) if structure_params else PPStructure()
+                self.table_ocr = PPStructureV3(**structure_params) if structure_params else PPStructureV3()
+                self.logger.info("PPStructureV3 initialized successfully for table detection")
             except ImportError:
-                self.logger.warning("PPStructure not available. Table detection disabled.")
+                self.logger.warning("PPStructureV3 not available. Table detection disabled.")
             except Exception as e:
-                self.logger.warning(f"PPStructure initialization failed: {e}. Table detection disabled.")
+                self.logger.warning(f"PPStructureV3 initialization failed: {e}. Table detection disabled.")
                 self.table_ocr = None
             
             self.logger.info(f"OCR Service initialized with language: {lang}")
@@ -235,7 +236,7 @@ class OCRService:
         return self.ocr.predict(image)
     
     def _detect_tables(self, image: np.ndarray) -> List[Dict[str, Any]]:
-        """Detect table structures using PPStructure."""
+        """Detect table structures using PPStructureV3."""
         if not self.table_ocr:
             return []
         return self.table_ocr(image)
@@ -294,7 +295,7 @@ class OCRService:
         return text_blocks
     
     def _extract_tables(self, table_results: List[Dict[str, Any]]) -> List[TableStructure]:
-        """Extract table structures from PPStructure results."""
+        """Extract table structures from PPStructureV3 results."""
         tables = []
         
         for result in table_results:
