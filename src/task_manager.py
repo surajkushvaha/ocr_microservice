@@ -102,8 +102,19 @@ class TaskManager:
             # Update progress
             task_info.progress = 30.0
             
+            # Convert options to dictionary if it's an OCRProcessingOptions object
+            if hasattr(options, 'model_dump'):
+                # Pydantic v2 method
+                options_dict = options.model_dump()
+            elif hasattr(options, 'dict'):
+                # Pydantic v1 method (fallback)
+                options_dict = options.dict()
+            else:
+                # Already a dictionary
+                options_dict = options
+            
             # Run OCR processing
-            result = await self.ocr_service.process_image(file_content, options)
+            result = await self.ocr_service.process_image(file_content, options_dict)
             
             # Calculate processing time
             processing_time = (time.time() - start_time) * 1000
@@ -132,6 +143,9 @@ class TaskManager:
             
         except Exception as e:
             # Processing failed
+            import traceback
+            error_details = traceback.format_exc()
+            
             task_info = self.tasks.get(task_id)
             if task_info:
                 task_info.status = ProcessingStatus.FAILED
@@ -139,7 +153,8 @@ class TaskManager:
                 task_info.completed_at = datetime.utcnow()
                 task_info.progress = 0.0
             
-            self.logger.error(f"Task {task_id} failed: {e}")
+            self.logger.error(f"Task {task_id} failed in _process_document: {e}")
+            self.logger.error(f"Full traceback for task {task_id}:\n{error_details}")
             
         finally:
             # Cleanup active task reference

@@ -155,11 +155,17 @@ class OCRService:
             )
             
         except Exception as e:
-            self.logger.error(f"OCR processing failed: {e}")
+            import traceback
+            self.logger.error(f"OCR processing failed in process_image: {e}")
+            self.logger.error(f"Full traceback:\n{traceback.format_exc()}")
             raise
     
     def _bytes_to_image(self, image_data: bytes) -> np.ndarray:
-        """Convert image bytes to OpenCV image."""
+        """Convert image bytes to OpenCV image, including PDF support."""
+        # Check if it's a PDF
+        if image_data.startswith(b'%PDF'):
+            return self._pdf_to_image(image_data)
+            
         try:
             # Try PIL first for better format support
             pil_image = Image.open(io.BytesIO(image_data))
@@ -170,12 +176,59 @@ class OCRService:
             opencv_image = cv2.cvtColor(np.array(pil_image), cv2.COLOR_RGB2BGR)
             return opencv_image
         except Exception as e:
+            import traceback
+            self.logger.error(f"PIL image decode failed in _bytes_to_image: {e}")
+            self.logger.debug(f"PIL traceback:\n{traceback.format_exc()}")
+            
             # Fallback to direct OpenCV decoding
-            nparr = np.frombuffer(image_data, np.uint8)
-            image = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-            if image is None:
-                raise ValueError("Could not decode image data")
-            return image
+            try:
+                nparr = np.frombuffer(image_data, np.uint8)
+                image = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+                if image is None:
+                    self.logger.error("OpenCV decode also failed - image data may be corrupted or unsupported format")
+                    raise ValueError("Could not decode image data - both PIL and OpenCV failed")
+                self.logger.info("Successfully decoded image using OpenCV fallback")
+                return image
+            except Exception as cv_error:
+                self.logger.error(f"OpenCV decode failed in _bytes_to_image: {cv_error}")
+                self.logger.error(f"OpenCV traceback:\n{traceback.format_exc()}")
+                raise ValueError(f"Could not decode image data - PIL error: {e}, OpenCV error: {cv_error}")
+
+    def _pdf_to_image(self, pdf_data: bytes) -> np.ndarray:
+        """Convert PDF to image using pypdfium2."""
+        try:
+            import pypdfium2 as pdfium
+            
+            # Load PDF from bytes
+            pdf = pdfium.PdfDocument(pdf_data)
+            page = pdf.get_page(0)  # Get first page
+            
+            # Use lower scale to avoid memory issues
+            bitmap = page.render(scale=1.5, rotation=0)  # 1.5x scale
+            pil_image = bitmap.to_pil()
+            
+            # Resize if too large to prevent memory issues
+            max_size = 2048
+            if pil_image.width > max_size or pil_image.height > max_size:
+                pil_image.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
+                self.logger.info(f"Resized PDF image to {pil_image.size}")
+            
+            # Convert to numpy array efficiently
+            img_array = np.array(pil_image)
+            opencv_image = cv2.cvtColor(img_array, cv2.COLOR_RGB2BGR)
+            
+            # Cleanup
+            page.close()
+            pdf.close()
+            
+            self.logger.info(f"Successfully converted PDF to image: {opencv_image.shape}")
+            return opencv_image
+            
+        except Exception as e:
+            import traceback
+            self.logger.error(f"PDF conversion failed: {e}")
+            self.logger.error(f"PDF conversion traceback:\n{traceback.format_exc()}")
+            raise ValueError(f"Could not convert PDF to image: {e}")
     
     def _run_ocr(self, image: np.ndarray) -> Any:
         """Run PaddleOCR on image."""

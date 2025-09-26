@@ -125,6 +125,12 @@ class OCRProcessingRequest(BaseModel):
 
 class TaskInfo(BaseModel):
     """Information about a processing task."""
+    model_config = ConfigDict(
+        json_encoders={
+            datetime: lambda v: v.isoformat() if v else None
+        }
+    )
+    
     task_id: str = Field(..., description="Unique task identifier")
     status: ProcessingStatus = Field(..., description="Current task status")
     created_at: datetime = Field(..., description="Task creation timestamp")
@@ -154,6 +160,12 @@ class OCRResultResponse(BaseModel):
 
 class HealthCheckResponse(BaseModel):
     """Health check response."""
+    model_config = ConfigDict(
+        json_encoders={
+            datetime: lambda v: v.isoformat() if v else None
+        }
+    )
+    
     status: str = Field(..., description="Service status")
     timestamp: datetime = Field(default_factory=datetime.utcnow, description="Check timestamp")
     version: str = Field(default="0.1.0", description="Service version")
@@ -184,6 +196,12 @@ class ErrorDetail(BaseModel):
 
 class ErrorResponse(BaseModel):
     """Standard error response."""
+    model_config = ConfigDict(
+        json_encoders={
+            datetime: lambda v: v.isoformat() if v else None
+        }
+    )
+    
     error: ErrorDetail = Field(..., description="Error information")
     task_id: Optional[str] = Field(None, description="Associated task ID")
     timestamp: datetime = Field(default_factory=datetime.utcnow, description="Error timestamp")

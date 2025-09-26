@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 
 from ..models import (
     OCRProcessingRequest, OCRProcessingResponse, OCRResultResponse,
-    TaskInfo, ProcessingStatus, ErrorResponse, OCRMode
+    TaskInfo, ProcessingStatus, ErrorResponse, OCRMode, OCRProcessingOptions
 )
 from ..config import config
 from ..ocr_service import OCRService
@@ -64,14 +64,16 @@ async def process_document(
         task_id = str(uuid.uuid4())
         
         # Create processing request
+        processing_options = OCRProcessingOptions(
+            mode=mode,
+            confidence_threshold=confidence_threshold,
+            language=language,  
+            detect_tables=detect_tables,
+            detect_layout=detect_layout,
+        )
+        
         processing_request = OCRProcessingRequest(
-            options={
-                "mode": mode,
-                "confidence_threshold": confidence_threshold,
-                "language": language,
-                "detect_tables": detect_tables,
-                "detect_layout": detect_layout,
-            }
+            options=processing_options
         )
         
         # Submit task for background processing
