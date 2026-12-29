@@ -19,9 +19,7 @@ def sample_image_bytes():
     # Create a simple image with text
     image = np.ones((200, 400, 3), dtype=np.uint8) * 255  # White background
     
-    # Add some black rectangles to simulate text
-    cv2.rectangle(image, (50, 80), (150, 100), (0, 0, 0), -1)  # Simulate text
-    cv2.rectangle(image, (200, 80), (350, 100), (0, 0, 0), -1)  # More text
+    cv2.putText(image, "Invoice 42", (30, 110), cv2.FONT_HERSHEY_SIMPLEX, 1.8, (0, 0, 0), 3)
     
     # Encode as PNG
     _, buffer = cv2.imencode('.png', image)
@@ -57,7 +55,7 @@ async def test_ocr_processing(sample_image_bytes):
     assert result is not None
     assert result.confidence >= 0.0
     assert result.language == 'en'
-    assert isinstance(result.text_blocks, list)
+    assert result.full_text == 'Invoice 42'
 
 
 def test_config_loading():
@@ -65,7 +63,7 @@ def test_config_loading():
     assert config.service_name == "ocr-microservice"
     assert config.version == "0.1.0"
     assert config.ocr.default_language == "en"
-    assert config.host == "0.0.0.0"
+    assert config.host == "127.0.0.1"
     assert config.port == 8000
 
 

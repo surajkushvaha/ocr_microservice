@@ -8,11 +8,11 @@ import time
 from contextlib import asynccontextmanager
 from typing import Dict, Any
 
-from fastapi import FastAPI, HTTPException, Depends, BackgroundTasks
+from fastapi import FastAPI, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.middleware.trustedhost import TrustedHostMiddleware
 import uvicorn
 
+from .auth import require_access
 from .config import config
 from .models import (
     HealthCheckResponse, ServiceStats, ErrorResponse,
@@ -92,19 +92,13 @@ def create_app() -> FastAPI:
     # Add middleware
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],  # Configure appropriately for production
-        allow_credentials=True,
+        allow_origins=config.cors_origins,
         allow_methods=["*"],
         allow_headers=["*"],
     )
     
-    app.add_middleware(
-        TrustedHostMiddleware,
-        allowed_hosts=["*"]  # Configure appropriately for production
-    )
-    
     # Add routers
-    app.include_router(ocr_router, prefix="/api/v1")
+    app.include_router(ocr_router, prefix="/api/v1", dependencies=[Depends(require_access)])
     
     # Root health check
     @app.get("/", response_model=Dict[str, str])
@@ -143,13 +137,13 @@ def create_app() -> FastAPI:
                 detail=ErrorResponse(
                     error={
                         "type": "HealthCheckFailed",
-                        "message": str(e)
+                        "message": "Health check failed"
                     }
-                ).dict()
+                ).model_dump(mode="json")
             )
     
     # Service statistics
-    @app.get("/stats", response_model=ServiceStats)
+    @app.get("/stats", response_model=ServiceStats, dependencies=[Depends(require_access)])
     async def get_stats():
         """Get service statistics."""
         return service_stats
@@ -207,7 +201,7 @@ app = create_app()
 
 if __name__ == "__main__":
     uvicorn.run(
-        "main:app",
+        "src.app:app",
         host=config.host,
         port=config.port,
         workers=1,  # Use 1 worker for development

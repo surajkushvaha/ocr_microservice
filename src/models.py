@@ -3,7 +3,7 @@ Pydantic models for OCR microservice data structures.
 Defines schemas for API requests, responses, and internal data representation.
 """
 from typing import List, Optional, Dict, Any, Union
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 
 from pydantic import BaseModel, Field, ConfigDict
@@ -155,7 +155,7 @@ class OCRResultResponse(BaseModel):
 class HealthCheckResponse(BaseModel):
     """Health check response."""
     status: str = Field(..., description="Service status")
-    timestamp: datetime = Field(default_factory=datetime.utcnow, description="Check timestamp")
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), description="Check timestamp")
     version: str = Field(default="0.1.0", description="Service version")
     ocr_available: bool = Field(..., description="OCR engine availability")
     table_detection: bool = Field(..., description="Table detection capability")
@@ -186,7 +186,7 @@ class ErrorResponse(BaseModel):
     """Standard error response."""
     error: ErrorDetail = Field(..., description="Error information")
     task_id: Optional[str] = Field(None, description="Associated task ID")
-    timestamp: datetime = Field(default_factory=datetime.utcnow, description="Error timestamp")
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), description="Error timestamp")
     request_id: Optional[str] = Field(None, description="Request identifier for tracking")
 
 
@@ -236,9 +236,11 @@ class AppConfig(BaseModel):
     debug: bool = Field(default=False, description="Debug mode")
     
     # Server settings
-    host: str = Field(default="0.0.0.0", description="Server host")
+    host: str = Field(default="127.0.0.1", description="Server host")
     port: int = Field(default=8000, description="Server port")
     workers: int = Field(default=1, description="Number of workers")
+    api_key: Optional[str] = Field(None, description="Key remote callers must send as X-API-Key")
+    cors_origins: List[str] = Field(default_factory=list, description="Web origins allowed to call the API")
     
     # OCR and Redis configs
     ocr: OCRConfig = Field(default_factory=OCRConfig)
