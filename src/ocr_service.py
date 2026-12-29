@@ -21,7 +21,14 @@ except ImportError as e:
     paddle = None
     PADDLE_AVAILABLE = False
 
+# Refuse images that would decompress to more than this many pixels.
+MAX_IMAGE_PIXELS = 50_000_000
+
 from .models import OCRResult, BoundingBox, TextBlock, TableStructure, LayoutElement
+
+
+class ImageTooLargeError(ValueError):
+    """Raised for images that would take too much memory to decode."""
 
 
 class OCRService:
@@ -61,8 +68,12 @@ class OCRService:
             # Initialize PaddleOCR for text detection and recognition
             # Using PaddleOCR 3.x API parameters with minimal configuration for CPU mode
             self.ocr = PaddleOCR(
-                use_angle_cls=use_angle_cls,
-                lang=lang
+                use_textline_orientation=use_angle_cls,
+                use_doc_orientation_classify=False,
+                use_doc_unwarping=False,
+                lang=lang,
+                # PaddlePaddle 3.3 cannot run these models with oneDNN on CPU
+                enable_mkldnn=False
             )
 
             self.logger.info("OCR Service initialized in CPU mode.")
@@ -163,13 +174,17 @@ class OCRService:
         try:
             # Try PIL first for better format support
             pil_image = Image.open(io.BytesIO(image_data))
+            if pil_image.width * pil_image.height > MAX_IMAGE_PIXELS:
+                raise ImageTooLargeError("Image has too many pixels")
             # Convert to RGB if not already
             if pil_image.mode != 'RGB':
                 pil_image = pil_image.convert('RGB')
             # Convert to OpenCV format (BGR)
             opencv_image = cv2.cvtColor(np.array(pil_image), cv2.COLOR_RGB2BGR)
             return opencv_image
-        except Exception as e:
+        except (ImageTooLargeError, Image.DecompressionBombError):
+            raise
+        except Exception:
             # Fallback to direct OpenCV decoding
             nparr = np.frombuffer(image_data, np.uint8)
             image = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
@@ -195,13 +210,14 @@ class OCRService:
         """Extract text blocks with bounding boxes from OCR results."""
         text_blocks = []
         
-        if not ocr_result or not hasattr(ocr_result, 'res'):
+        if not ocr_result:
             return text_blocks
         
-        result_data = ocr_result.res
+        # predict() returns one result per image, and we send a single image
+        result_data = ocr_result[0]
         
         # Extract bounding boxes and text
-        dt_polys = result_data.get('dt_polys', [])
+        dt_polys = result_data.get('rec_polys', [])
         rec_texts = result_data.get('rec_texts', [])
         rec_scores = result_data.get('rec_scores', [])
         

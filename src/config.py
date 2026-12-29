@@ -6,11 +6,7 @@ import os
 from typing import Optional
 from pathlib import Path
 
-try:
-    from pydantic_settings import BaseSettings
-except ImportError:
-    # Fallback for older pydantic versions
-    from pydantic import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .models import AppConfig, OCRConfig, RedisConfig
 
@@ -18,11 +14,12 @@ from .models import AppConfig, OCRConfig, RedisConfig
 class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
     
-    class Config:
-        env_file = ".env"
-        env_file_encoding = "utf-8"
-        case_sensitive = False
-        extra = "ignore"
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
     
     # Service Configuration
     SERVICE_NAME: str = "ocr-microservice"
@@ -30,9 +27,13 @@ class Settings(BaseSettings):
     DEBUG: bool = False
     
     # Server Configuration
-    HOST: str = "0.0.0.0"
+    HOST: str = "127.0.0.1"
     PORT: int = 8000
     WORKERS: int = 1
+    
+    # Access control. Without API_KEY only requests from this machine are served.
+    API_KEY: Optional[str] = None
+    CORS_ORIGINS: str = ""  # Comma-separated list of allowed web origins
     
     # OCR Configuration
     OCR_USE_GPU: bool = False
@@ -78,6 +79,8 @@ class Settings(BaseSettings):
             host=self.HOST,
             port=self.PORT,
             workers=self.WORKERS,
+            api_key=self.API_KEY or None,
+            cors_origins=[o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()],
             ocr=OCRConfig(
                 use_gpu=self.OCR_USE_GPU,
                 use_angle_cls=self.OCR_USE_ANGLE_CLS,

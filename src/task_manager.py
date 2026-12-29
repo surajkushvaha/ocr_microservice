@@ -6,7 +6,7 @@ import asyncio
 import json
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, List, Optional, Any
 from concurrent.futures import ThreadPoolExecutor
 import logging
@@ -14,6 +14,13 @@ import logging
 from .models import TaskInfo, ProcessingStatus, OCRResult, OCRProcessingOptions
 from .config import config
 from .ocr_service import OCRService
+
+
+class TooManyTasksError(Exception):
+    """Raised when too many documents are already waiting."""
+
+
+MAX_ACTIVE_TASKS = 32
 
 
 class TaskManager:
@@ -58,11 +65,15 @@ class TaskManager:
         Returns:
             TaskInfo with initial status
         """
+        await self.cleanup_old_tasks(config.ocr.cache_ttl_hours)
+        if len(self.active_tasks) >= MAX_ACTIVE_TASKS:
+            raise TooManyTasksError()
+        
         # Create task info
         task_info = TaskInfo(
             task_id=task_id,
             status=ProcessingStatus.PENDING,
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
             progress=0.0
         )
         
@@ -91,7 +102,7 @@ class TaskManager:
             # Update status to processing
             task_info = self.tasks[task_id]
             task_info.status = ProcessingStatus.PROCESSING
-            task_info.started_at = datetime.utcnow()
+            task_info.started_at = datetime.now(timezone.utc)
             task_info.progress = 10.0
             
             self.logger.info(f"Started processing task {task_id}")
@@ -114,7 +125,7 @@ class TaskManager:
             
             # Update task as completed
             task_info.status = ProcessingStatus.COMPLETED
-            task_info.completed_at = datetime.utcnow()
+            task_info.completed_at = datetime.now(timezone.utc)
             task_info.progress = 100.0
             
             self.logger.info(f"Completed task {task_id} in {processing_time:.2f}ms")
@@ -125,7 +136,7 @@ class TaskManager:
             if task_info:
                 task_info.status = ProcessingStatus.FAILED
                 task_info.error_message = "Task was cancelled"
-                task_info.completed_at = datetime.utcnow()
+                task_info.completed_at = datetime.now(timezone.utc)
             
             self.logger.info(f"Task {task_id} was cancelled")
             raise
@@ -135,8 +146,8 @@ class TaskManager:
             task_info = self.tasks.get(task_id)
             if task_info:
                 task_info.status = ProcessingStatus.FAILED
-                task_info.error_message = str(e)
-                task_info.completed_at = datetime.utcnow()
+                task_info.error_message = "Processing failed"
+                task_info.completed_at = datetime.now(timezone.utc)
                 task_info.progress = 0.0
             
             self.logger.error(f"Task {task_id} failed: {e}")
@@ -207,7 +218,7 @@ class TaskManager:
         # Update status
         task_info.status = ProcessingStatus.FAILED
         task_info.error_message = "Task cancelled by user"
-        task_info.completed_at = datetime.utcnow()
+        task_info.completed_at = datetime.now(timezone.utc)
         
         self.logger.info(f"Cancelled task {task_id}")
         return True
@@ -219,7 +230,7 @@ class TaskManager:
         Args:
             max_age_hours: Maximum age of tasks to keep
         """
-        cutoff_time = datetime.utcnow().timestamp() - (max_age_hours * 3600)
+        cutoff_time = datetime.now(timezone.utc).timestamp() - (max_age_hours * 3600)
         
         tasks_to_remove = []
         for task_id, task_info in self.tasks.items():

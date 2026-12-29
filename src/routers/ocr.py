@@ -2,14 +2,11 @@
 OCR API endpoints for document processing.
 Handles file upload, processing requests, and result retrieval.
 """
-import asyncio
+import logging
 import uuid
 from typing import List, Optional
-from pathlib import Path
-import aiofiles
 
-from fastapi import APIRouter, HTTPException, UploadFile, File, Depends, BackgroundTasks
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, HTTPException, UploadFile, File, Depends, Query
 
 from ..models import (
     OCRProcessingRequest, OCRProcessingResponse, OCRResultResponse,
@@ -17,13 +14,23 @@ from ..models import (
 )
 from ..config import config
 from ..ocr_service import OCRService
-from ..task_manager import TaskManager, get_task_manager
+from ..task_manager import TaskManager, TooManyTasksError, get_task_manager
 
 
 router = APIRouter(prefix="/ocr", tags=["OCR Processing"])
 
-# In-memory task storage (replace with Redis in production)
-tasks_db = {}
+logger = logging.getLogger(__name__)
+
+
+async def read_upload(file: UploadFile, max_size: int) -> bytes:
+    """Read an upload, giving up as soon as it is larger than allowed."""
+    content = await file.read(max_size + 1)
+    if len(content) > max_size:
+        raise HTTPException(
+            status_code=413,
+            detail=f"File too large. Max size: {max_size} bytes"
+        )
+    return content
 
 
 @router.post("/process", response_model=OCRProcessingResponse)
@@ -34,7 +41,6 @@ async def process_document(
     language: Optional[str] = None,
     detect_tables: bool = True,
     detect_layout: bool = True,
-    background_tasks: BackgroundTasks = BackgroundTasks(),
     task_manager: TaskManager = Depends(get_task_manager)
 ):
     """
@@ -48,17 +54,7 @@ async def process_document(
         if not file.filename:
             raise HTTPException(status_code=400, detail="No filename provided")
         
-        # Check file size
-        file_size = 0
-        content = await file.read()
-        file_size = len(content)
-        
-        max_size = config.ocr.max_file_size_mb * 1024 * 1024
-        if file_size > max_size:
-            raise HTTPException(
-                status_code=413,
-                detail=f"File too large: {file_size} bytes. Max size: {max_size} bytes"
-            )
+        content = await read_upload(file, config.ocr.max_file_size_mb * 1024 * 1024)
         
         # Generate task ID
         task_id = str(uuid.uuid4())
@@ -79,7 +75,7 @@ async def process_document(
             task_id=task_id,
             file_content=content,
             filename=file.filename,
-            options=processing_request.options,
+            options=processing_request.options.model_dump(),
         )
         
         return OCRProcessingResponse(
@@ -91,15 +87,18 @@ async def process_document(
         
     except HTTPException:
         raise
-    except Exception as e:
+    except TooManyTasksError:
+        raise HTTPException(status_code=429, detail="Too many documents are waiting, try again later")
+    except Exception:
+        logger.exception("OCR request failed")
         raise HTTPException(
             status_code=500,
             detail=ErrorResponse(
                 error={
                     "type": "ProcessingError",
-                    "message": f"Failed to submit document for processing: {str(e)}"
+                    "message": "Failed to submit document for processing"
                 }
-            ).dict()
+            ).model_dump(mode="json")
         )
 
 
@@ -124,7 +123,7 @@ async def get_task_result(
                         "type": "TaskNotFound",
                         "message": f"Task {task_id} not found"
                     }
-                ).dict()
+                ).model_dump(mode="json")
             )
         
         # Get result if completed
@@ -147,22 +146,23 @@ async def get_task_result(
         
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception:
+        logger.exception("OCR request failed")
         raise HTTPException(
             status_code=500,
             detail=ErrorResponse(
                 error={
                     "type": "ResultRetrievalError",
-                    "message": f"Failed to retrieve task result: {str(e)}"
+                    "message": "Failed to retrieve task result"
                 }
-            ).dict()
+            ).model_dump(mode="json")
         )
 
 
 @router.get("/tasks", response_model=List[TaskInfo])
 async def list_tasks(
     status: Optional[ProcessingStatus] = None,
-    limit: int = 50,
+    limit: int = Query(default=50, ge=1, le=200),
     task_manager: TaskManager = Depends(get_task_manager)
 ):
     """
@@ -172,15 +172,16 @@ async def list_tasks(
         tasks = await task_manager.list_tasks(status=status, limit=limit)
         return tasks
         
-    except Exception as e:
+    except Exception:
+        logger.exception("OCR request failed")
         raise HTTPException(
             status_code=500,
             detail=ErrorResponse(
                 error={
                     "type": "TaskListError",
-                    "message": f"Failed to list tasks: {str(e)}"
+                    "message": "Failed to list tasks"
                 }
-            ).dict()
+            ).model_dump(mode="json")
         )
 
 
@@ -203,22 +204,23 @@ async def cancel_task(
                         "type": "TaskNotFound",
                         "message": f"Task {task_id} not found or cannot be cancelled"
                     }
-                ).dict()
+                ).model_dump(mode="json")
             )
         
         return {"message": f"Task {task_id} cancelled successfully"}
         
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception:
+        logger.exception("OCR request failed")
         raise HTTPException(
             status_code=500,
             detail=ErrorResponse(
                 error={
                     "type": "TaskCancellationError",
-                    "message": f"Failed to cancel task: {str(e)}"
+                    "message": "Failed to cancel task"
                 }
-            ).dict()
+            ).model_dump(mode="json")
         )
 
 
@@ -239,15 +241,8 @@ async def process_document_sync(
     Use this for small images only to avoid timeouts.
     """
     try:
-        # Validate file size (smaller limit for sync processing)
-        content = await file.read()
-        max_sync_size = 5 * 1024 * 1024  # 5MB for sync processing
-        
-        if len(content) > max_sync_size:
-            raise HTTPException(
-                status_code=413,
-                detail=f"File too large for synchronous processing. Use async endpoint for files larger than 5MB."
-            )
+        # Smaller limit for sync processing; use the async endpoint for larger files
+        content = await read_upload(file, 5 * 1024 * 1024)
         
         # Get OCR service (proper dependency injection needed)
         from ..app import get_ocr_service
@@ -277,13 +272,14 @@ async def process_document_sync(
         
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception:
+        logger.exception("OCR request failed")
         raise HTTPException(
             status_code=500,
             detail=ErrorResponse(
                 error={
                     "type": "SyncProcessingError",
-                    "message": f"Synchronous processing failed: {str(e)}"
+                    "message": "Synchronous processing failed"
                 }
-            ).dict()
+            ).model_dump(mode="json")
         )
